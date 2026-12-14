@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api/client";
 import { formatBytes, termCount } from "../format";
 import type { AlignmentInstallEvent } from "../hooks/useJobs";
@@ -25,6 +25,8 @@ interface Props {
   modelDownloads: Record<string, ModelDownloadState>;
   openrouterModels: OpenRouterModel[];
   hasOpenRouterKey: boolean;
+  groqModels: OpenRouterModel[];
+  hasGroqKey: boolean;
   alignmentStatus: AlignmentStatus | null;
   alignmentInstall: AlignmentInstallEvent | null;
   projects: Project[];
@@ -47,6 +49,8 @@ export function SettingsView({
   modelDownloads,
   openrouterModels,
   hasOpenRouterKey,
+  groqModels,
+  hasGroqKey,
   alignmentStatus,
   alignmentInstall,
   projects,
@@ -59,8 +63,6 @@ export function SettingsView({
 }: Props) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
-  const [keyInput, setKeyInput] = useState("");
-  const [keyBusy, setKeyBusy] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectContext, setNewProjectContext] = useState("");
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
@@ -148,7 +150,11 @@ export function SettingsView({
             <label htmlFor="default-backend">Backend</label>
             <select
               id="default-backend"
-              value={draft.default_provider === "openrouter" ? "openrouter" : "local_mlx"}
+              value={
+                draft.default_provider === "openrouter" || draft.default_provider === "groq"
+                  ? draft.default_provider
+                  : "local_mlx"
+              }
               onChange={(event) =>
                 setDraft({
                   ...draft,
@@ -158,6 +164,7 @@ export function SettingsView({
             >
               {localSupported && <option value="local_mlx">Local</option>}
               <option value="openrouter">OpenRouter</option>
+              <option value="groq">Groq</option>
             </select>
             {!localSupported && (
               <p className="field-hint">
@@ -191,6 +198,20 @@ export function SettingsView({
               }
             >
               {openrouterModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.display_name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="default-groq-model">Groq model</label>
+            <select
+              id="default-groq-model"
+              value={draft.default_groq_model}
+              onChange={(event) => setDraft({ ...draft, default_groq_model: event.target.value })}
+            >
+              {groqModels.map((model) => (
                 <option key={model.id} value={model.id}>
                   {model.display_name}
                 </option>
@@ -314,77 +335,42 @@ export function SettingsView({
         </div>
       </section>
 
-      <section className="panel" aria-label="OpenRouter">
-        <h2 className="panel-title">OpenRouter</h2>
-        <p className="field-hint">
-          Cloud transcription via OpenRouter.{" "}
-          {keyStorage === "keychain"
-            ? "The key is stored in the macOS Keychain — it never touches the app database, logs or this browser."
-            : "The key is stored in a user-only file inside the app data folder — it never touches the app database, logs or this browser."}{" "}
-          Long lectures are split into silence-aligned chunks because providers time out after
-          ~60 s per request.
-        </p>
-        <div className="field">
-          <label htmlFor="openrouter-key">API key</label>
-          <div className="inline-field">
-            <input
-              id="openrouter-key"
-              type="password"
-              value={keyInput}
-              placeholder={hasOpenRouterKey ? "Key stored ✓ (enter a new one to replace)" : "sk-or-..."}
-              autoComplete="off"
-              onChange={(event) => setKeyInput(event.target.value)}
-            />
-            <button
-              type="button"
-              className="btn"
-              disabled={keyBusy || keyInput.trim().length === 0}
-              onClick={() => {
-                setKeyBusy(true);
-                api
-                  .storeOpenRouterKey(keyInput.trim())
-                  .then(() => {
-                    setKeyInput("");
-                    onKeyChanged();
-                    onToast(
-                      keyStorage === "keychain"
-                        ? "OpenRouter key stored in macOS Keychain."
-                        : "OpenRouter key stored in the app data folder.",
-                    );
-                  })
-                  .catch((error: Error) => onToast(error.message, "error"))
-                  .finally(() => setKeyBusy(false));
-              }}
-            >
-              {keyBusy ? "Saving..." : "Save key"}
-            </button>
-            {hasOpenRouterKey && (
-              <button
-                type="button"
-                className="btn btn-danger-ghost"
-                onClick={() => {
-                  api
-                    .deleteOpenRouterKey()
-                    .then(() => {
-                      onKeyChanged();
-                      onToast("OpenRouter key removed.");
-                    })
-                    .catch((error: Error) => onToast(error.message, "error"));
-                }}
-              >
-                Remove
-              </button>
-            )}
-          </div>
-          <p className="field-hint">
-            {hasOpenRouterKey
-              ? keyStorage === "keychain"
-                ? "A key is stored in the login Keychain (service PolimiLectureTranscriber)."
-                : "A key is stored in the app data folder (user-only permissions)."
-              : "No key stored yet."}
-          </p>
-        </div>
-      </section>
+      <ApiKeySection
+        provider="OpenRouter"
+        inputId="openrouter-key"
+        placeholder="sk-or-..."
+        hasKey={hasOpenRouterKey}
+        keyStorage={keyStorage}
+        intro={
+          <>
+            Cloud transcription via OpenRouter. Long lectures are split into silence-aligned
+            chunks because providers time out after ~60 s per request.
+          </>
+        }
+        store={api.storeOpenRouterKey}
+        remove={api.deleteOpenRouterKey}
+        onKeyChanged={onKeyChanged}
+        onToast={onToast}
+      />
+
+      <ApiKeySection
+        provider="Groq"
+        inputId="groq-key"
+        placeholder="gsk_..."
+        hasKey={hasGroqKey}
+        keyStorage={keyStorage}
+        intro={
+          <>
+            Whisper Large V3 on GroqCloud: fast, with word timestamps and a free tier that limits
+            how much audio it transcribes per hour and per day. Create a key at
+            console.groq.com/keys.
+          </>
+        }
+        store={api.storeGroqKey}
+        remove={api.deleteGroqKey}
+        onKeyChanged={onKeyChanged}
+        onToast={onToast}
+      />
 
       {localSupported && (
         <section className="panel" aria-label="WhisperX alignment">
@@ -819,5 +805,104 @@ export function SettingsView({
       </div>
       <PrivacyNote cloudOnly={!localSupported} />
     </div>
+  );
+}
+
+interface ApiKeySectionProps {
+  provider: string;
+  inputId: string;
+  placeholder: string;
+  hasKey: boolean;
+  keyStorage: "keychain" | "file";
+  intro: ReactNode;
+  store: (key: string) => Promise<unknown>;
+  remove: () => Promise<unknown>;
+  onKeyChanged: () => void;
+  onToast: (message: string, kind?: "info" | "error") => void;
+}
+
+function ApiKeySection({
+  provider,
+  inputId,
+  placeholder,
+  hasKey,
+  keyStorage,
+  intro,
+  store,
+  remove,
+  onKeyChanged,
+  onToast,
+}: ApiKeySectionProps) {
+  const [keyInput, setKeyInput] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+
+  return (
+    <section className="panel" aria-label={provider}>
+      <h2 className="panel-title">{provider}</h2>
+      <p className="field-hint">
+        {intro}{" "}
+        {keyStorage === "keychain"
+          ? "The key is stored in the macOS Keychain — it never touches the app database, logs or this browser."
+          : "The key is stored in a user-only file inside the app data folder — it never touches the app database, logs or this browser."}
+      </p>
+      <div className="field">
+        <label htmlFor={inputId}>API key</label>
+        <div className="inline-field">
+          <input
+            id={inputId}
+            type="password"
+            value={keyInput}
+            placeholder={hasKey ? "Key stored ✓ (enter a new one to replace)" : placeholder}
+            autoComplete="off"
+            onChange={(event) => setKeyInput(event.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={keyBusy || keyInput.trim().length === 0}
+            onClick={() => {
+              setKeyBusy(true);
+              store(keyInput.trim())
+                .then(() => {
+                  setKeyInput("");
+                  onKeyChanged();
+                  onToast(
+                    keyStorage === "keychain"
+                      ? `${provider} key stored in macOS Keychain.`
+                      : `${provider} key stored in the app data folder.`,
+                  );
+                })
+                .catch((error: Error) => onToast(error.message, "error"))
+                .finally(() => setKeyBusy(false));
+            }}
+          >
+            {keyBusy ? "Saving..." : "Save key"}
+          </button>
+          {hasKey && (
+            <button
+              type="button"
+              className="btn btn-danger-ghost"
+              onClick={() => {
+                remove()
+                  .then(() => {
+                    onKeyChanged();
+                    onToast(`${provider} key removed.`);
+                  })
+                  .catch((error: Error) => onToast(error.message, "error"));
+              }}
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        <p className="field-hint">
+          {hasKey
+            ? keyStorage === "keychain"
+              ? "A key is stored in the login Keychain (service PolimiLectureTranscriber)."
+              : "A key is stored in the app data folder (user-only permissions)."
+            : "No key stored yet."}
+        </p>
+      </div>
+    </section>
   );
 }

@@ -1,14 +1,17 @@
-"""Secure storage for the OpenRouter API key.
+"""Secure storage for cloud provider API keys (OpenRouter, Groq).
 
 macOS: the key is stored as a generic password in the user's login Keychain
 via the ``security`` CLI. ``PT_KEYCHAIN_SERVICE`` exists so tests can use an
 isolated keychain entry.
 
-Windows/Linux: there is no Keychain, so the key is kept in a single file
-(``openrouter.key``) inside the app data directory with user-only permissions
+Each provider is a separate Keychain account (``openrouter``, ``groq``).
+
+Windows/Linux: there is no Keychain, so each key is kept in its own file
+(``openrouter.key``, ``groq.key``) inside the app data directory with user-only permissions
 (0600; best effort on Windows). It is never written to the app database, never
 logged, never returned to the browser and never committed. ``PT_KEY_FILE``
-overrides the location (used by tests).
+overrides the OpenRouter key's location (used by tests); other keys sit next
+to it.
 """
 
 from __future__ import annotations
@@ -27,20 +30,26 @@ log = logging.getLogger(__name__)
 
 SERVICE_DEFAULT = "PolimiLectureTranscriber"
 ACCOUNT = "openrouter"
+GROQ_ACCOUNT = "groq"
+_ACCOUNT_LABELS = {ACCOUNT: "OpenRouter", GROQ_ACCOUNT: "Groq"}
 
 _NOT_FOUND_RETURNCODE = 44
-_KEY_FILENAME = "openrouter.key"
 
 
 def _service() -> str:
     return os.environ.get("PT_KEYCHAIN_SERVICE", SERVICE_DEFAULT)
 
 
-def _key_file() -> Path:
+def _label(account: str) -> str:
+    return _ACCOUNT_LABELS.get(account, account)
+
+
+def _key_file(account: str = ACCOUNT) -> Path:
     override = os.environ.get("PT_KEY_FILE")
     if override:
-        return Path(override).expanduser()
-    return AppPaths.from_env().data_dir / _KEY_FILENAME
+        path = Path(override).expanduser()
+        return path if account == ACCOUNT else path.with_name(f"{account}.key")
+    return AppPaths.from_env().data_dir / f"{account}.key"
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
@@ -68,7 +77,7 @@ def _store_keychain(key: str, service: str | None, account: str) -> None:
         # stderr may echo the command; do not log it to avoid leaking the key.
         log.error("Keychain write failed (returncode %s)", result.returncode)
         raise SecretsError(f"security add-generic-password failed: {result.returncode}")
-    log.info("OpenRouter API key stored in macOS Keychain")
+    log.info("%s API key stored in macOS Keychain", _label(account))
 
 
 def _load_keychain(service: str | None, account: str) -> str | None:
@@ -109,8 +118,8 @@ def _delete_keychain(service: str | None, account: str) -> bool:
 # --------------------------------------------------------------- key file
 
 
-def _store_file(key: str) -> None:
-    path = _key_file()
+def _store_file(key: str, account: str) -> None:
+    path = _key_file(account)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_suffix(".tmp")
@@ -121,11 +130,11 @@ def _store_file(key: str) -> None:
     except OSError as exc:
         log.error("API key file write failed: %s", exc)
         raise SecretsError("The API key could not be saved to the app data folder.") from exc
-    log.info("OpenRouter API key stored in %s", path)
+    log.info("%s API key stored in %s", _label(account), path)
 
 
-def _load_file() -> str | None:
-    path = _key_file()
+def _load_file(account: str) -> str | None:
+    path = _key_file(account)
     try:
         if not path.is_file():
             return None
@@ -136,8 +145,8 @@ def _load_file() -> str | None:
         raise SecretsError("The stored API key could not be read.") from exc
 
 
-def _delete_file() -> bool:
-    path = _key_file()
+def _delete_file(account: str) -> bool:
+    path = _key_file(account)
     try:
         if not path.is_file():
             return False
@@ -157,19 +166,19 @@ def store_api_key(key: str, service: str | None = None, account: str = ACCOUNT) 
     if key_storage_kind() == "keychain":
         _store_keychain(key.strip(), service, account)
     else:
-        _store_file(key.strip())
+        _store_file(key.strip(), account)
 
 
 def load_api_key(service: str | None = None, account: str = ACCOUNT) -> str | None:
     if key_storage_kind() == "keychain":
         return _load_keychain(service, account)
-    return _load_file()
+    return _load_file(account)
 
 
 def delete_api_key(service: str | None = None, account: str = ACCOUNT) -> bool:
     if key_storage_kind() == "keychain":
         return _delete_keychain(service, account)
-    return _delete_file()
+    return _delete_file(account)
 
 
 def has_api_key(service: str | None = None, account: str = ACCOUNT) -> bool:

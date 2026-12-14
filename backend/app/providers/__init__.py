@@ -7,12 +7,14 @@ from app.providers.base import (
     TranscriptionRequest,
 )
 from app.providers.fake import FakeProvider
+from app.providers.groq import GroqProvider
 from app.providers.local_mlx import LocalMLXProvider
 from app.providers.openrouter import OpenRouterProvider
 
 _PROVIDERS: dict[str, type[TranscriptionProvider]] = {
     LocalMLXProvider.name: LocalMLXProvider,
     OpenRouterProvider.name: OpenRouterProvider,
+    GroqProvider.name: GroqProvider,
     FakeProvider.name: FakeProvider,
 }
 
@@ -41,6 +43,7 @@ def provider_names() -> list[str]:
 __all__ = [
     "CancellationToken",
     "FakeProvider",
+    "GroqProvider",
     "LocalMLXProvider",
     "OpenRouterProvider",
     "ProgressCallback",

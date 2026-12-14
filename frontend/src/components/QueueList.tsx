@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  cloudModelLabel,
   formatBytes,
   formatDateTime,
   formatDuration,
@@ -94,10 +95,7 @@ function JobRow({
   const localModelName =
     models.find((model) => model.key === job.config.model_key)?.display_name ??
     job.config.model_key;
-  const modelName =
-    job.config.provider === "openrouter"
-      ? `OpenRouter · ${job.config.openrouter_model ?? ""}`
-      : localModelName;
+  const modelName = cloudModelLabel(job.config) ?? localModelName;
   const costUsd =
     typeof job.provider_meta?.cost_usd === "number" ? job.provider_meta.cost_usd : null;
   const alignmentProvider =

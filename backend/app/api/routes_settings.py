@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from app import capabilities
 from app.api.deps import get_paths, get_settings_store
-from app.api.schemas import OpenRouterKeyRequest
+from app.api.schemas import ApiKeyRequest
 from app.core.errors import AppError
 from app.services import secrets
 from app.services.settings_store import resolve_output_dir
@@ -25,6 +25,12 @@ async def get_settings(request: Request) -> dict:
         key_present = await asyncio.to_thread(secrets.has_api_key)
     except AppError:
         key_present = False
+    try:
+        groq_key_present = await asyncio.to_thread(
+            secrets.has_api_key, account=secrets.GROQ_ACCOUNT
+        )
+    except AppError:
+        groq_key_present = False
     return {
         "settings": settings.model_dump(mode="json"),
         "default_output_dir": str(paths.default_output_dir),
@@ -32,11 +38,12 @@ async def get_settings(request: Request) -> dict:
         "data_dir": str(paths.data_dir),
         "logs_dir": str(paths.logs_dir),
         "openrouter_key_present": key_present,
+        "groq_key_present": groq_key_present,
     }
 
 
 @router.put("/openrouter_key")
-async def store_openrouter_key(request: Request, body: OpenRouterKeyRequest) -> dict:
+async def store_openrouter_key(request: Request, body: ApiKeyRequest) -> dict:
     try:
         await asyncio.to_thread(secrets.store_api_key, body.key)
     except AppError as exc:
@@ -48,6 +55,24 @@ async def store_openrouter_key(request: Request, body: OpenRouterKeyRequest) -> 
 async def delete_openrouter_key(request: Request) -> dict:
     try:
         deleted = await asyncio.to_thread(secrets.delete_api_key)
+    except AppError as exc:
+        raise HTTPException(status_code=500, detail=exc.user_message) from exc
+    return {"deleted": deleted}
+
+
+@router.put("/groq_key")
+async def store_groq_key(request: Request, body: ApiKeyRequest) -> dict:
+    try:
+        await asyncio.to_thread(secrets.store_api_key, body.key, account=secrets.GROQ_ACCOUNT)
+    except AppError as exc:
+        raise HTTPException(status_code=500, detail=exc.user_message) from exc
+    return {"stored": True}
+
+
+@router.delete("/groq_key")
+async def delete_groq_key(request: Request) -> dict:
+    try:
+        deleted = await asyncio.to_thread(secrets.delete_api_key, account=secrets.GROQ_ACCOUNT)
     except AppError as exc:
         raise HTTPException(status_code=500, detail=exc.user_message) from exc
     return {"deleted": deleted}

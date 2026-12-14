@@ -60,6 +60,7 @@ export interface CreateJobOptions {
   glossary?: string;
   provider?: string;
   openrouterModel?: string | null;
+  groqModel?: string | null;
   alignWithWhisperx?: boolean;
   alignmentMode?: string;
   projectId?: string | null;
@@ -74,6 +75,7 @@ export const api = {
       default_output_dir: string;
       resolved_output_dir: string;
       openrouter_key_present: boolean;
+      groq_key_present: boolean;
     }>("/api/settings"),
 
   storeOpenRouterKey: (key: string) =>
@@ -86,6 +88,17 @@ export const api = {
     request<{ deleted: boolean }>("/api/settings/openrouter_key", { method: "DELETE" }),
 
   listOpenRouterModels: () => request<{ models: OpenRouterModel[] }>("/api/models/openrouter"),
+
+  storeGroqKey: (key: string) =>
+    request<{ stored: boolean }>("/api/settings/groq_key", {
+      method: "PUT",
+      body: JSON.stringify({ key }),
+    }),
+
+  deleteGroqKey: () =>
+    request<{ deleted: boolean }>("/api/settings/groq_key", { method: "DELETE" }),
+
+  listGroqModels: () => request<{ models: OpenRouterModel[] }>("/api/models/groq"),
 
   alignmentStatus: () => request<AlignmentStatus>("/api/alignment/status"),
 
@@ -109,6 +122,7 @@ export const api = {
         per_file_context: options.glossary ?? null,
         provider: options.provider ?? "local_mlx",
         openrouter_model: options.openrouterModel ?? null,
+        groq_model: options.groqModel ?? null,
         align_with_whisperx: options.alignWithWhisperx ?? false,
         alignment_mode: options.alignmentMode ?? "none",
         project_id: options.projectId ?? null,

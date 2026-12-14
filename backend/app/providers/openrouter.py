@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     import httpx
 
 from app.core.errors import (
+    CloudTranscriptionError,
     OpenRouterAuthError,
     OpenRouterError,
     OpenRouterInFlightBudgetError,
@@ -172,12 +173,36 @@ def _attach_words_to_segments(segments: list[RawSegment], words: list[RawWord]) 
 
 
 class OpenRouterProvider(TranscriptionProvider):
+    """Chunked cloud transcription; subclasses swap the service-specific hooks."""
+
     name = "openrouter"
+    label = "OpenRouter"
+    # Key under which the result metadata records the model used.
+    meta_model_field = "openrouter_model"
+    # Errors that no retry can fix: the job fails on the first one.
+    fatal_errors: tuple[type[CloudTranscriptionError], ...] = (
+        OpenRouterAuthError,
+        OpenRouterPaymentError,
+    )
 
     def __init__(self, base_url: str | None = None, http_client=None):
-        self._base_url = (base_url or _default_base_url()).rstrip("/")
+        self._base_url = (base_url or self._default_base_url()).rstrip("/")
         self._client = http_client  # injectable for tests
         self._verbose_supported: bool | None = None  # learned at runtime
+
+    # ------------------------------------------------------------- hooks
+
+    def _default_base_url(self) -> str:
+        return _default_base_url()
+
+    def _model_spec(self, model_id: str):
+        return get_openrouter_model(model_id)
+
+    def _api_key(self) -> str:
+        api_key = secrets.load_api_key()
+        if not api_key:
+            raise OpenRouterNoKeyError("No OpenRouter API key stored in Keychain")
+        return api_key
 
     # ------------------------------------------------------------- internals
 
@@ -338,10 +363,8 @@ class OpenRouterProvider(TranscriptionProvider):
         cancel: CancellationToken,
     ) -> RawTranscription:
         cancel.raise_if_cancelled()
-        spec = get_openrouter_model(request.model_repo)
-        api_key = secrets.load_api_key()
-        if not api_key:
-            raise OpenRouterNoKeyError("No OpenRouter API key stored in Keychain")
+        spec = self._model_spec(request.model_repo)
+        api_key = self._api_key()
 
         import httpx
 
@@ -368,7 +391,8 @@ class OpenRouterProvider(TranscriptionProvider):
         )
         cancel.raise_if_cancelled()
         log.info(
-            "OpenRouter: %s, %d chunk(s), total %.0fs",
+            "%s: %s, %d chunk(s), total %.0fs",
+            self.label,
             spec.model_id,
             len(chunks),
             sum(c.duration for c in chunks),
@@ -386,8 +410,8 @@ class OpenRouterProvider(TranscriptionProvider):
         context_terms = [term for term in (request.context_terms or []) if term.strip()][:100]
         context_applied = "none"
         if context_terms:
-            if spec.context == "phrase_list":
-                context_applied = "phrase_list"
+            if spec.context != "none":
+                context_applied = spec.context
             else:
                 warnings.append(
                     f"{spec.display_name} does not support context biasing; "
@@ -397,7 +421,7 @@ class OpenRouterProvider(TranscriptionProvider):
         def run(client) -> None:
             nonlocal text_only_chunks
             payloads: dict[int, dict] = {}
-            last_error: OpenRouterError | None = None
+            last_error: CloudTranscriptionError | None = None
             concurrency = 1
             raw_concurrency = (request.options or {}).get("chunk_parallelism", 1)
             try:
@@ -436,7 +460,9 @@ class OpenRouterProvider(TranscriptionProvider):
                     fraction=done / len(chunks),
                 )
 
-            def failure(position: int, chunk: Chunk, pass_number: int, exc: OpenRouterError):
+            def failure(
+                position: int, chunk: Chunk, pass_number: int, exc: CloudTranscriptionError
+            ):
                 nonlocal concurrency, last_error
                 last_error = exc
                 if isinstance(exc, OpenRouterInFlightBudgetError):
@@ -469,9 +495,9 @@ class OpenRouterProvider(TranscriptionProvider):
                     )
                     try:
                         payload, verbose_ok = process(first_position, first_chunk, use_verbose)
-                    except (OpenRouterAuthError, OpenRouterPaymentError):
+                    except self.fatal_errors:
                         raise
-                    except OpenRouterError as exc:
+                    except CloudTranscriptionError as exc:
                         failures.append(failure(first_position, first_chunk, pass_number, exc))
                     else:
                         report(first_position, use_verbose, verbose_ok, payload)
@@ -495,9 +521,9 @@ class OpenRouterProvider(TranscriptionProvider):
                             position, chunk = futures[future]
                             try:
                                 payload, verbose_ok = future.result()
-                            except (OpenRouterAuthError, OpenRouterPaymentError):
+                            except self.fatal_errors:
                                 raise
-                            except OpenRouterError as exc:
+                            except CloudTranscriptionError as exc:
                                 failures.append(failure(position, chunk, pass_number, exc))
                             else:
                                 report(position, pool_verbose, verbose_ok, payload)
@@ -507,9 +533,9 @@ class OpenRouterProvider(TranscriptionProvider):
                         use_verbose = self._verbose_supported is not False
                         try:
                             payload, verbose_ok = process(position, chunk, use_verbose)
-                        except (OpenRouterAuthError, OpenRouterPaymentError):
+                        except self.fatal_errors:
                             raise
-                        except OpenRouterError as exc:
+                        except CloudTranscriptionError as exc:
                             failures.append(failure(position, chunk, pass_number, exc))
                         else:
                             report(position, use_verbose, verbose_ok, payload)
@@ -564,7 +590,7 @@ class OpenRouterProvider(TranscriptionProvider):
         segments = [s for s in segments if s.text]
 
         meta = {
-            "openrouter_model": spec.model_id,
+            self.meta_model_field: spec.model_id,
             "chunks": len(chunks),
             "native_word_timestamps": bool(words),
             "native_segments": bool(segments),

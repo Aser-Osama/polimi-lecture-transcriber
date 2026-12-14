@@ -34,7 +34,6 @@ from app.models.domain import (
     TERMINAL_STATUSES,
     Job,
     JobStatus,
-    ProviderName,
     utcnow,
 )
 from app.queue.events import EventBus
@@ -377,7 +376,7 @@ class JobManager:
     @staticmethod
     def _uses_local_compute(job: Job) -> bool:
         """Local slot: anything that loads MLX or runs WhisperX on this Mac."""
-        if job.config.provider == ProviderName.OPENROUTER:
+        if job.config.provider.is_cloud:
             return job.config.effective_alignment_mode == "local_whisperx"
         return True
 

@@ -1,4 +1,4 @@
-import type { JobStatus } from "./types";
+import type { JobConfig, JobStatus } from "./types";
 
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return "--";
@@ -88,6 +88,13 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   it: "Italian",
   auto: "Auto Detect",
 };
+
+/** "OpenRouter · model" / "Groq · model" for cloud jobs; null for local ones. */
+export function cloudModelLabel(config: JobConfig): string | null {
+  if (config.provider === "openrouter") return `OpenRouter · ${config.openrouter_model ?? ""}`;
+  if (config.provider === "groq") return `Groq · ${config.groq_model ?? ""}`;
+  return null;
+}
 
 export function termCount(n: number): string {
   return `${n} term${n === 1 ? "" : "s"}`;

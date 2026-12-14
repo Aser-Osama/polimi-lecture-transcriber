@@ -154,6 +154,7 @@ How context reaches the models (adapted per backend, gracefully degrading):
 | Local MLX Whisper (all sizes) | Whisper `initial_prompt` (cleaned, de-duplicated, 224-token-safe) |
 | OpenRouter `microsoft/mai-transcribe-2` | Keyword biasing via `provider.options.azure.phraseList.phrases` (max 100 terms) |
 | Other OpenRouter models | No biasing support — the job runs normally and a warning notes the terms were not sent |
+| Groq Whisper (both models) | Whisper `prompt` with the first terms that fit (~600 characters, under the 224-token limit) |
 
 Every result JSON stores the full context breakdown (`context.global_context`,
 `project_name`, `per_file_context`, `effective`, `terms`) and `provider_meta.context_applied`,
@@ -180,6 +181,26 @@ granularities. Chunk progress, detected language, per-job cost (`usage.cost`) an
 are recorded in the job and result JSON. Models that cannot return structured output are
 retried as plain text and flagged in the job warnings — enable WhisperX alignment to still
 get subtitles. Course vocabulary is local-only (OpenRouter ignores prompts).
+
+## Groq backend (optional)
+
+Choose **Groq** in the backend selector and add a Groq API key in Settings (create one at
+console.groq.com/keys). Groq's free tier needs no credit card; it limits requests and audio
+seconds per hour and per day (see the rate limits page in the Groq console). The key is
+stored like the OpenRouter key: macOS Keychain account `groq`, or `groq.key` (0600) in the
+app data folder on Windows/Linux.
+
+| Model | Notes |
+| --- | --- |
+| `whisper-large-v3` | default; most accurate Whisper on Groq, word timestamps |
+| `whisper-large-v3-turbo` | faster and cheaper, slightly less accurate |
+
+Audio is chunked exactly as for OpenRouter (same chunk length and "Chunks per job" settings),
+uploaded as multipart MP3 with `response_format=verbose_json` and word/segment granularities,
+so subtitles come from Groq's own word timestamps. Rate-limited chunks are retried after
+`Retry-After`; if the limit does not clear, the job fails with a message pointing at the free
+tier. Cloud alignment (MAI anchors) needs OpenRouter, so Groq jobs use alignment **None** or
+Local WhisperX.
 
 ## Subtitle alignment
 

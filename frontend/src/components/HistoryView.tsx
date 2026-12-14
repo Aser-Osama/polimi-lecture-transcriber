@@ -1,4 +1,5 @@
 import {
+  cloudModelLabel,
   formatBytes,
   formatDateTime,
   formatDuration,
@@ -49,10 +50,9 @@ export function HistoryView({ jobs, models, onPreview, onRetry, onReveal, onDele
                     </span>
                   </td>
                   <td>
-                    {job.config.provider === "openrouter"
-                      ? `OpenRouter · ${job.config.openrouter_model ?? ""}`
-                      : (models.find((model) => model.key === job.config.model_key)
-                          ?.display_name ?? job.config.model_key)}
+                    {cloudModelLabel(job.config) ??
+                      models.find((model) => model.key === job.config.model_key)?.display_name ??
+                      job.config.model_key}
                   </td>
                   <td>{LANGUAGE_LABELS[job.config.language] ?? job.config.language}</td>
                   <td>{formatDuration(job.media?.duration_seconds ?? null)}</td>

@@ -172,6 +172,55 @@ async def test_openrouter_job_without_key_is_rejected(client, sine_wav):
     assert "OpenRouter API key" in response.json()["detail"]
 
 
+async def test_groq_models_catalog(client):
+    response = await client.get("/api/models/groq")
+    assert response.status_code == 200
+    models = response.json()["models"]
+    assert [model["id"] for model in models] == ["whisper-large-v3", "whisper-large-v3-turbo"]
+    assert models[0]["default"] is True
+
+
+async def test_groq_key_is_stored_apart_from_openrouter(client, keychain_service):
+    try:
+        response = await client.put("/api/settings/groq_key", json={"key": "gsk-unit-test"})
+        assert response.status_code == 200
+        settings = await client.get("/api/settings")
+        assert settings.json()["groq_key_present"] is True
+        assert settings.json()["openrouter_key_present"] is False
+        assert "gsk-unit-test" not in settings.text
+    finally:
+        response = await client.delete("/api/settings/groq_key")
+    assert response.json()["deleted"] is True
+    assert (await client.get("/api/settings")).json()["groq_key_present"] is False
+
+
+async def test_groq_job_without_key_is_rejected(client, sine_wav):
+    response = await client.post(
+        "/api/jobs",
+        json={
+            "sources": [{"path": str(sine_wav)}],
+            "provider": "groq",
+            "groq_model": "whisper-large-v3-turbo",
+            "language": "en",
+        },
+    )
+    assert response.status_code == 422
+    assert "Groq API key" in response.json()["detail"]
+
+
+async def test_invalid_groq_model_is_rejected(client):
+    response = await client.post(
+        "/api/jobs",
+        json={
+            "sources": [{"path": "/tmp/whatever.mp4"}],
+            "provider": "groq",
+            "groq_model": "not-a-model",
+            "language": "en",
+        },
+    )
+    assert response.status_code == 422
+
+
 async def test_invalid_openrouter_model_is_rejected(client):
     response = await client.post(
         "/api/jobs",
