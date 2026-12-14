@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 from app.core.errors import (
     OpenRouterAuthError,
     OpenRouterError,
+    OpenRouterInFlightBudgetError,
     OpenRouterNoKeyError,
     OpenRouterPaymentError,
 )
@@ -82,6 +83,25 @@ def _retry_delay(response: httpx.Response | None, attempt: int) -> float:
     if server_delay is not None and server_delay > 0:
         delay = max(delay, min(server_delay, _RETRY_MAX_SLEEP))
     return delay
+
+
+def _error_metadata(response: httpx.Response) -> dict:
+    try:
+        metadata = response.json()["error"]["metadata"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def _payment_user_message(metadata: dict) -> str | None:
+    """Explain a permanent 402 from its metadata; None keeps the default message."""
+    if metadata.get("limit_source") == "openrouter_key_limit":
+        return (
+            "This OpenRouter API key has reached its own credit limit. "
+            "Raise the key's limit on OpenRouter or use another key."
+        )
+    hint = metadata.get("remedy_hint")
+    return f"{OpenRouterPaymentError.user_message} {hint}" if hint else None
 
 
 def _default_base_url() -> str:
@@ -217,9 +237,18 @@ class OpenRouterProvider(TranscriptionProvider):
                     f"OpenRouter auth failed ({response.status_code}): {response.text[:200]}"
                 )
             if response.status_code == 402:
-                raise OpenRouterPaymentError(
-                    f"OpenRouter payment required: {response.text[:200]}"
-                )
+                metadata = _error_metadata(response)
+                detail = f"OpenRouter payment required: {response.text[:500]}"
+                if metadata.get("limit_source") != "openrouter_in_flight_budget":
+                    raise OpenRouterPaymentError(
+                        detail, user_message=_payment_user_message(metadata)
+                    )
+                # Running and just-finished requests hold this budget, so it clears
+                # by itself; this is not an empty balance.
+                if attempt == _MAX_ATTEMPTS - 1:
+                    raise OpenRouterInFlightBudgetError(detail)
+                time.sleep(_retry_delay(response, attempt))
+                continue
             if response.status_code == 400 and verbose:
                 # Provider cannot do structured output; fall back to plain JSON.
                 return self._post_chunk(
@@ -408,8 +437,11 @@ class OpenRouterProvider(TranscriptionProvider):
                 )
 
             def failure(position: int, chunk: Chunk, pass_number: int, exc: OpenRouterError):
-                nonlocal last_error
+                nonlocal concurrency, last_error
                 last_error = exc
+                if isinstance(exc, OpenRouterInFlightBudgetError):
+                    # Parallel chunks are what fills the budget; stop adding to it.
+                    concurrency = 1
                 log.warning(
                     "Chunk %d/%d failed (pass %d/%d): %s",
                     position,

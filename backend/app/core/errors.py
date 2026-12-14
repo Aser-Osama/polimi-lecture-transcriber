@@ -107,6 +107,15 @@ class OpenRouterPaymentError(OpenRouterError):
     user_message = "OpenRouter reports insufficient credits for this account."
 
 
+class OpenRouterInFlightBudgetError(OpenRouterError):
+    code = "openrouter_in_flight_budget"
+    user_message = (
+        "OpenRouter limited how many requests can run at once for your credit balance, and "
+        "the limit did not clear in time. Your credits are not necessarily used up. Try again "
+        "in a minute, or lower 'Chunks per job' in Settings."
+    )
+
+
 class AlignmentNotInstalledError(AppError):
     code = "alignment_not_installed"
     user_message = (
