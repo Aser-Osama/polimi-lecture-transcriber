@@ -82,6 +82,7 @@ class LanguageChoice(str, Enum):
 class ProviderName(str, Enum):
     LOCAL_MLX = "local_mlx"
     OPENROUTER = "openrouter"
+    GROQ = "groq"
     FAKE = "fake"
 
     @property
@@ -89,8 +90,13 @@ class ProviderName(str, Enum):
         return {
             ProviderName.LOCAL_MLX: "Local",
             ProviderName.OPENROUTER: "OpenRouter",
+            ProviderName.GROQ: "Groq",
             ProviderName.FAKE: "Fake (development)",
         }[self]
+
+    @property
+    def is_cloud(self) -> bool:
+        return self in (ProviderName.OPENROUTER, ProviderName.GROQ)
 
 
 class MediaStreamInfo(BaseModel):
@@ -126,6 +132,7 @@ class JobConfig(BaseModel):
     language: LanguageChoice = LanguageChoice.ENGLISH
     provider: ProviderName = ProviderName.LOCAL_MLX
     openrouter_model: str | None = None
+    groq_model: str | None = None
     align_with_whisperx: bool = False  # legacy flag; see alignment_mode
     alignment_mode: str = "none"  # none | local_whisperx | cloud
     # glossary holds the *effective* merged context (global + project + file).
@@ -154,6 +161,15 @@ class JobConfig(BaseModel):
             raise ValueError(f"unknown OpenRouter model: {value}")
         return value
 
+    @field_validator("groq_model")
+    @classmethod
+    def _known_groq_model(cls, value: str | None) -> str | None:
+        from app.services.groq_models import is_known_groq_model
+
+        if value is not None and not is_known_groq_model(value):
+            raise ValueError(f"unknown Groq model: {value}")
+        return value
+
     @field_validator("alignment_mode")
     @classmethod
     def _known_alignment_mode(cls, value: str) -> str:
@@ -163,10 +179,13 @@ class JobConfig(BaseModel):
 
     @model_validator(mode="after")
     def _openrouter_default(self) -> JobConfig:
+        from app.services.groq_models import DEFAULT_GROQ_MODEL
         from app.services.openrouter_models import DEFAULT_OPENROUTER_MODEL
 
         if self.provider == ProviderName.OPENROUTER and not self.openrouter_model:
             self.openrouter_model = DEFAULT_OPENROUTER_MODEL
+        if self.provider == ProviderName.GROQ and not self.groq_model:
+            self.groq_model = DEFAULT_GROQ_MODEL
         return self
 
     @property
@@ -225,6 +244,7 @@ class AppSettings(BaseModel):
     default_language: LanguageChoice = LanguageChoice.ENGLISH
     default_provider: ProviderName = ProviderName.LOCAL_MLX
     default_openrouter_model: str = "microsoft/mai-transcribe-2"
+    default_groq_model: str = "whisper-large-v3"
     default_align_with_whisperx: bool = False
     default_alignment_mode: str = "none"  # none | local_whisperx | cloud
     max_parallel_cloud_jobs: int = Field(default=6, ge=1, le=32)
@@ -253,6 +273,15 @@ class AppSettings(BaseModel):
 
         if not is_known_openrouter_model(value):
             raise ValueError(f"unknown OpenRouter model: {value}")
+        return value
+
+    @field_validator("default_groq_model")
+    @classmethod
+    def _known_groq_model(cls, value: str) -> str:
+        from app.services.groq_models import is_known_groq_model
+
+        if not is_known_groq_model(value):
+            raise ValueError(f"unknown Groq model: {value}")
         return value
 
     @field_validator("default_alignment_mode")

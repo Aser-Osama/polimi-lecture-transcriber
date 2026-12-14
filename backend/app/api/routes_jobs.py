@@ -99,6 +99,7 @@ async def create_jobs(request: Request, body: CreateJobsRequest) -> dict:
             language=body.language,
             provider=body.provider,
             openrouter_model=body.openrouter_model,
+            groq_model=body.groq_model,
             align_with_whisperx=alignment_mode == "local_whisperx",
             alignment_mode=alignment_mode,
             glossary=resolved.effective,
@@ -111,17 +112,19 @@ async def create_jobs(request: Request, body: CreateJobsRequest) -> dict:
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    if config.provider == ProviderName.OPENROUTER:
+    if config.provider.is_cloud:
         from app.services import secrets
 
+        account = secrets.GROQ_ACCOUNT if config.provider == ProviderName.GROQ else secrets.ACCOUNT
         try:
-            has_key = await asyncio.to_thread(secrets.has_api_key)
+            has_key = await asyncio.to_thread(secrets.has_api_key, account=account)
         except Exception:
             has_key = False
         if not has_key:
             raise HTTPException(
                 status_code=422,
-                detail="No OpenRouter API key is configured. Add one in Settings, then try again.",
+                detail=f"No {config.provider.display_name} API key is configured. "
+                "Add one in Settings, then try again.",
             )
 
     created: list[dict] = []

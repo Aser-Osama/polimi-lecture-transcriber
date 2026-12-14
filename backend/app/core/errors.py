@@ -84,10 +84,17 @@ class WorkerError(AppError):
 
 class SecretsError(AppError):
     code = "secrets_error"
-    user_message = "The OpenRouter API key could not be accessed in the macOS Keychain."
+    user_message = "The API key could not be accessed in the macOS Keychain."
 
 
-class OpenRouterError(AppError):
+class CloudTranscriptionError(AppError):
+    """A cloud speech-to-text request failed (any provider)."""
+
+    code = "cloud_transcription_error"
+    user_message = "The cloud transcription request failed."
+
+
+class OpenRouterError(CloudTranscriptionError):
     code = "openrouter_error"
     user_message = "The OpenRouter request failed."
 
@@ -105,6 +112,39 @@ class OpenRouterNoKeyError(OpenRouterError):
 class OpenRouterPaymentError(OpenRouterError):
     code = "openrouter_payment_error"
     user_message = "OpenRouter reports insufficient credits for this account."
+
+
+class OpenRouterInFlightBudgetError(OpenRouterError):
+    code = "openrouter_in_flight_budget"
+    user_message = (
+        "OpenRouter limited how many requests can run at once for your credit balance, and "
+        "the limit did not clear in time. Your credits are not necessarily used up. Try again "
+        "in a minute, or lower 'Chunks per job' in Settings."
+    )
+
+
+class GroqError(CloudTranscriptionError):
+    code = "groq_error"
+    user_message = "The Groq request failed."
+
+
+class GroqAuthError(GroqError):
+    code = "groq_auth_error"
+    user_message = "Groq rejected the API key. Check it in Settings."
+
+
+class GroqNoKeyError(GroqError):
+    code = "groq_no_key"
+    user_message = "No Groq API key is configured. Add one in Settings."
+
+
+class GroqRateLimitError(GroqError):
+    code = "groq_rate_limit"
+    user_message = (
+        "Groq's rate limit did not clear in time. The free tier caps how much audio it "
+        "transcribes per hour and per day; try again later, or lower 'Chunks per job' "
+        "in Settings."
+    )
 
 
 class AlignmentNotInstalledError(AppError):

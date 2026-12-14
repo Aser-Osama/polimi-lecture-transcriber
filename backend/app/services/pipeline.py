@@ -143,12 +143,16 @@ def run_pipeline(ctx: PipelineContext) -> PipelineOutcome:
 
     # --- transcription -----------------------------------------------------
     provider = ctx.provider or create_provider(job.config.provider.value)
-    is_remote = job.config.provider == ProviderName.OPENROUTER
-    if is_remote:
+    if job.config.provider == ProviderName.OPENROUTER:
         from app.services.openrouter_models import DEFAULT_OPENROUTER_MODEL
 
         model_repo = job.config.openrouter_model or DEFAULT_OPENROUTER_MODEL
         result_model_key = "openrouter"
+    elif job.config.provider == ProviderName.GROQ:
+        from app.services.groq_models import DEFAULT_GROQ_MODEL
+
+        model_repo = job.config.groq_model or DEFAULT_GROQ_MODEL
+        result_model_key = "groq"
     else:
         model_spec = get_model_spec(job.config.model_key)
         model_repo = model_spec.repo_id

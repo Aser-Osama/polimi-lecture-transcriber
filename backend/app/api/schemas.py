@@ -47,6 +47,7 @@ class CreateJobsRequest(BaseModel):
     glossary: str | None = None  # legacy alias for per_file_context
     provider: ProviderName = ProviderName.LOCAL_MLX
     openrouter_model: str | None = None
+    groq_model: str | None = None
     align_with_whisperx: bool = False
     alignment_mode: Literal["none", "local_whisperx", "cloud"] | None = None
     project_id: str | None = None
@@ -64,8 +65,11 @@ class ProjectUpdate(BaseModel):
     context: str | None = None
 
 
-class OpenRouterKeyRequest(BaseModel):
+class ApiKeyRequest(BaseModel):
     key: str
+
+
+OpenRouterKeyRequest = ApiKeyRequest
 
 
 class AlignmentInstallState(BaseModel):

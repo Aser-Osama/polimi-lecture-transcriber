@@ -11,7 +11,9 @@ from app.core.errors import (
     CancelledError,
     OpenRouterAuthError,
     OpenRouterError,
+    OpenRouterInFlightBudgetError,
     OpenRouterNoKeyError,
+    OpenRouterPaymentError,
 )
 from app.models.result import RawWord
 from app.providers.base import CancellationToken, TranscriptionRequest
@@ -372,3 +374,112 @@ def test_persistent_throttling_fails_after_both_passes(with_key, sine_wav, monke
     with pytest.raises(OpenRouterError):
         provider.transcribe_sync(request_for(sine_wav), noop, CancellationToken())
     assert calls["n"] == 30  # 3 chunks x 5 attempts x 2 passes
+
+
+def payment_response(limit_source: str, reason: str = "", hint: str = "") -> httpx.Response:
+    metadata = {"limit_source": limit_source, "reason": reason, "remedy_hint": hint}
+    return httpx.Response(402, json={"error": {"code": 402, "metadata": metadata}})
+
+
+def in_flight_response() -> httpx.Response:
+    return payment_response("openrouter_in_flight_budget", "in_flight_budget_exhausted")
+
+
+@requires_ffmpeg
+def test_in_flight_budget_402_is_retried(with_key, sine_wav, monkeypatch):
+    monkeypatch.setattr("app.providers.openrouter._RETRY_BACKOFF", (0.01,))
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            return in_flight_response()
+        return httpx.Response(200, json=words_payload(0.0))
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = OpenRouterProvider(base_url="http://mock", http_client=client)
+    result = provider.transcribe_sync(request_for(sine_wav), noop, CancellationToken())
+
+    assert calls["n"] == 3
+    assert len(result.segments) == 2
+
+
+@requires_ffmpeg
+def test_chunks_run_serially_after_in_flight_budget_failure(with_key, sine_wav, monkeypatch):
+    import threading
+    import time as time_module
+
+    import app.services.chunking as chunking
+
+    monkeypatch.setattr(chunking, "TARGET_CHUNK_SECONDS", 2.0)
+    monkeypatch.setattr(chunking, "MAX_CHUNK_SECONDS", 3.0)
+    monkeypatch.setattr(chunking, "CUT_SEARCH_WINDOW", 0.4)
+    monkeypatch.setattr("app.providers.openrouter._RETRY_BACKOFF", (0.01,))
+    monkeypatch.setattr("app.providers.openrouter._CHUNK_RETRY_PAUSE", 0.01)
+
+    state = {"calls": 0, "active": 0, "peak": 0}
+    lock = threading.Lock()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        with lock:
+            state["calls"] += 1
+            if state["calls"] <= 5:
+                # Chunk 1 exhausts all five attempts during the first pass.
+                return in_flight_response()
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time_module.sleep(0.15)
+        with lock:
+            state["active"] -= 1
+        return httpx.Response(200, json=words_payload(0.0))
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = OpenRouterProvider(base_url="http://mock", http_client=client)
+    result = provider.transcribe_sync(
+        request_for(sine_wav, chunk_parallelism=3), noop, CancellationToken()
+    )
+
+    assert result.meta["chunks"] == 3
+    assert state["peak"] == 1
+    assert len(result.segments) == 6
+
+
+@requires_ffmpeg
+def test_persistent_in_flight_budget_is_not_reported_as_no_credits(with_key, sine_wav, monkeypatch):
+    monkeypatch.setattr("app.providers.openrouter._RETRY_BACKOFF", (0.01,))
+    monkeypatch.setattr("app.providers.openrouter._CHUNK_RETRY_PAUSE", 0.01)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return in_flight_response()
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = OpenRouterProvider(base_url="http://mock", http_client=client)
+    with pytest.raises(OpenRouterInFlightBudgetError) as caught:
+        provider.transcribe_sync(request_for(sine_wav), noop, CancellationToken())
+    assert "Chunks per job" in caught.value.user_message
+
+
+@requires_ffmpeg
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (payment_response("openrouter_key_limit"), "credit limit"),
+        (
+            payment_response("openrouter_credits", "weight_exceeds_budget", "Use shorter chunks."),
+            "Use shorter chunks.",
+        ),
+    ],
+)
+def test_permanent_402_fails_immediately_with_the_reason(with_key, sine_wav, response, expected):
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return response
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = OpenRouterProvider(base_url="http://mock", http_client=client)
+    with pytest.raises(OpenRouterPaymentError) as caught:
+        provider.transcribe_sync(request_for(sine_wav), noop, CancellationToken())
+    assert calls["n"] == 1
+    assert expected in caught.value.user_message

@@ -15,7 +15,7 @@ class OpenRouterModelSpec:
     display_name: str
     description: str
     timestamps: str  # "words" | "segments" | "none" (best-known capability)
-    context: str  # "phrase_list" (keyword biasing) | "none"
+    context: str  # "phrase_list" (keyword biasing) | "prompt" (Whisper prompt) | "none"
 
 
 OPENROUTER_MODELS: tuple[OpenRouterModelSpec, ...] = (

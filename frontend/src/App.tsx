@@ -30,6 +30,7 @@ interface SettingsBundle {
   default_output_dir: string;
   resolved_output_dir: string;
   openrouter_key_present: boolean;
+  groq_key_present: boolean;
 }
 
 interface Toast {
@@ -64,6 +65,8 @@ export default function App() {
   const [backend, setBackend] = useState<BackendChoice>("local_mlx");
   const [openrouterModels, setOpenrouterModels] = useState<OpenRouterModel[]>([]);
   const [openrouterModel, setOpenrouterModel] = useState("microsoft/mai-transcribe-2");
+  const [groqModels, setGroqModels] = useState<OpenRouterModel[]>([]);
+  const [groqModel, setGroqModel] = useState("whisper-large-v3");
   const [alignmentMode, setAlignmentMode] = useState<AlignmentMode>("none");
   const [alignmentStatus, setAlignmentStatus] = useState<AlignmentStatus | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -94,16 +97,18 @@ export default function App() {
       setModelKey(bundle.settings.default_model_key);
       // Per-file context starts empty; the global context is merged server-side.
       setGlossary("");
-      const initialBackend =
-        bundle.settings.default_provider === "openrouter" ? "openrouter" : "local_mlx";
+      const provider = bundle.settings.default_provider;
+      const initialBackend: BackendChoice =
+        provider === "openrouter" || provider === "groq" ? provider : "local_mlx";
       setBackend(initialBackend);
       setOpenrouterModel(bundle.settings.default_openrouter_model);
+      setGroqModel(bundle.settings.default_groq_model);
       const configuredDefault = bundle.settings.default_alignment_mode !== "none"
         ? bundle.settings.default_alignment_mode
         : bundle.settings.default_align_with_whisperx
           ? "local_whisperx"
           : "none";
-      const safeDefault = configuredDefault === "cloud" && initialBackend === "local_mlx"
+      const safeDefault = configuredDefault === "cloud" && initialBackend !== "openrouter"
         ? "none"
         : configuredDefault;
       setAlignmentMode(safeDefault);
@@ -132,6 +137,10 @@ export default function App() {
     api
       .listOpenRouterModels()
       .then((result) => setOpenrouterModels(result.models))
+      .catch((error: Error) => toast(error.message, "error"));
+    api
+      .listGroqModels()
+      .then((result) => setGroqModels(result.models))
       .catch((error: Error) => toast(error.message, "error"));
     loadAlignment().catch(() => undefined);
     loadProjects().catch((error: Error) => toast(error.message, "error"));
@@ -236,6 +245,7 @@ export default function App() {
         glossary,
         provider: backend,
         openrouterModel: backend === "openrouter" ? openrouterModel : null,
+        groqModel: backend === "groq" ? groqModel : null,
         alignWithWhisperx: alignmentMode === "local_whisperx",
         alignmentMode,
         projectId: selectedProjectId,
@@ -253,6 +263,7 @@ export default function App() {
     toast,
     backend,
     openrouterModel,
+    groqModel,
     alignmentMode,
     selectedProjectId,
   ]);
@@ -261,7 +272,7 @@ export default function App() {
     (value: BackendChoice) => {
       if (value === "local_mlx" && !localSupported) return;
       setBackend(value);
-      if (value === "local_mlx" && alignmentMode === "cloud") {
+      if (value !== "openrouter" && alignmentMode === "cloud") {
         setAlignmentMode("none");
         toast("Cloud alignment needs the OpenRouter backend; alignment was set to none.");
       } else if (value === "openrouter" && alignmentMode === "none") {
@@ -322,6 +333,8 @@ export default function App() {
           modelDownloads={modelDownloads}
           openrouterModels={openrouterModels}
           hasOpenRouterKey={settingsBundle.openrouter_key_present}
+          groqModels={groqModels}
+          hasGroqKey={settingsBundle.groq_key_present}
           alignmentStatus={alignmentStatus}
           alignmentInstall={alignmentInstall}
           projects={projects}
@@ -372,6 +385,7 @@ export default function App() {
             language={language}
             modelKey={modelKey}
             openrouterModel={openrouterModel}
+            groqModel={groqModel}
             glossary={glossary}
             globalContext={settingsBundle?.settings.glossary ?? ""}
             projects={projects}
@@ -379,6 +393,8 @@ export default function App() {
             models={models}
             openrouterModels={openrouterModels}
             hasOpenRouterKey={settingsBundle?.openrouter_key_present ?? false}
+            groqModels={groqModels}
+            hasGroqKey={settingsBundle?.groq_key_present ?? false}
             alignmentInstalled={alignmentStatus?.installed ?? null}
             alignmentDevice={alignmentStatus?.device ?? null}
             alignmentMessage={alignmentStatus?.message ?? null}
@@ -388,6 +404,7 @@ export default function App() {
             onLanguageChange={setLanguage}
             onModelChange={setModelKey}
             onOpenRouterModelChange={setOpenrouterModel}
+            onGroqModelChange={setGroqModel}
             onGlossaryChange={setGlossary}
             onAlignmentModeChange={handleAlignmentModeChange}
             onGoToSettings={() => setView("settings")}

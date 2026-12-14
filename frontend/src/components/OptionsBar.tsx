@@ -9,7 +9,7 @@ import type {
   ProviderName,
 } from "../types";
 
-export type BackendChoice = Extract<ProviderName, "local_mlx" | "openrouter">;
+export type BackendChoice = Extract<ProviderName, "local_mlx" | "openrouter" | "groq">;
 
 function countTerms(text: string): number {
   return text
@@ -24,6 +24,7 @@ interface Props {
   language: LanguageChoice;
   modelKey: string;
   openrouterModel: string;
+  groqModel: string;
   glossary: string;
   globalContext: string;
   projects: Project[];
@@ -31,6 +32,8 @@ interface Props {
   models: ModelInfo[];
   openrouterModels: OpenRouterModel[];
   hasOpenRouterKey: boolean;
+  groqModels: OpenRouterModel[];
+  hasGroqKey: boolean;
   alignmentInstalled: boolean | null;
   alignmentDevice: string | null;
   alignmentMessage: string | null;
@@ -40,6 +43,7 @@ interface Props {
   onLanguageChange: (value: LanguageChoice) => void;
   onModelChange: (value: string) => void;
   onOpenRouterModelChange: (value: string) => void;
+  onGroqModelChange: (value: string) => void;
   onGlossaryChange: (value: string) => void;
   onAlignmentModeChange: (value: AlignmentMode) => void;
   onGoToSettings: () => void;
@@ -53,6 +57,7 @@ export function OptionsBar({
   language,
   modelKey,
   openrouterModel,
+  groqModel,
   glossary,
   globalContext,
   projects,
@@ -60,6 +65,8 @@ export function OptionsBar({
   models,
   openrouterModels,
   hasOpenRouterKey,
+  groqModels,
+  hasGroqKey,
   alignmentInstalled,
   alignmentDevice,
   alignmentMessage,
@@ -69,6 +76,7 @@ export function OptionsBar({
   onLanguageChange,
   onModelChange,
   onOpenRouterModelChange,
+  onGroqModelChange,
   onGlossaryChange,
   onAlignmentModeChange,
   onGoToSettings,
@@ -82,6 +90,12 @@ export function OptionsBar({
   const [creatingBusy, setCreatingBusy] = useState(false);
   const selectedModel = models.find((model) => model.key === modelKey);
   const selectedProject = projects.find((project) => project.id === selectedProjectId) ?? null;
+  const isCloud = backend !== "local_mlx";
+  const cloudLabel = backend === "groq" ? "Groq" : "OpenRouter";
+  const cloudModels = backend === "groq" ? groqModels : openrouterModels;
+  const cloudModel = backend === "groq" ? groqModel : openrouterModel;
+  const onCloudModelChange = backend === "groq" ? onGroqModelChange : onOpenRouterModelChange;
+  const hasCloudKey = backend === "groq" ? hasGroqKey : hasOpenRouterKey;
   const globalTerms = countTerms(globalContext);
   const projectTerms = selectedProject ? countTerms(selectedProject.context) : 0;
 
@@ -114,19 +128,31 @@ export function OptionsBar({
           >
             OpenRouter
           </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={backend === "groq"}
+            className={backend === "groq" ? "segment active" : "segment"}
+            disabled={disabled}
+            onClick={() => onBackendChange("groq")}
+          >
+            Groq
+          </button>
         </div>
         <span className="field-hint backend-note">
           {!localSupported
-            ? "This platform runs the cloud path only: audio is sent to OpenRouter for transcription (billed per second). Local MLX Whisper is available on macOS."
+            ? `This platform runs the cloud path only: audio is sent to ${cloudLabel} for transcription. Local MLX Whisper is available on macOS.`
             : backend === "local_mlx"
               ? "Runs MLX Whisper on this Mac. Nothing is uploaded."
-              : "Audio is sent to OpenRouter for transcription (billed per second)."}
+              : backend === "groq"
+                ? "Audio is sent to Groq for transcription (free tier with hourly and daily audio limits, or billed per hour)."
+                : "Audio is sent to OpenRouter for transcription (billed per second)."}
         </span>
       </div>
 
-      {backend === "openrouter" && !hasOpenRouterKey && (
+      {isCloud && !hasCloudKey && (
         <div className="banner banner-inline" role="alert">
-          <strong>No OpenRouter API key.</strong> Add one in Settings to use the cloud models.{" "}
+          <strong>No {cloudLabel} API key.</strong> Add one in Settings to use the cloud models.{" "}
           <button type="button" className="link-btn" onClick={onGoToSettings}>
             Open Settings
           </button>
@@ -171,21 +197,21 @@ export function OptionsBar({
           </div>
         ) : (
           <div className="field">
-            <label htmlFor="openrouter-model-select">OpenRouter model</label>
+            <label htmlFor="cloud-model-select">{cloudLabel} model</label>
             <select
-              id="openrouter-model-select"
-              value={openrouterModel}
+              id="cloud-model-select"
+              value={cloudModel}
               disabled={disabled}
-              onChange={(event) => onOpenRouterModelChange(event.target.value)}
+              onChange={(event) => onCloudModelChange(event.target.value)}
             >
-              {openrouterModels.map((model) => (
+              {cloudModels.map((model) => (
                 <option key={model.id} value={model.id}>
                   {model.display_name}
                 </option>
               ))}
             </select>
             <p className="field-hint">
-              {openrouterModels.find((model) => model.id === openrouterModel)?.description ?? ""}
+              {cloudModels.find((model) => model.id === cloudModel)?.description ?? ""}
             </p>
           </div>
         )}
@@ -200,7 +226,7 @@ export function OptionsBar({
           onChange={(event) => onAlignmentModeChange(event.target.value as AlignmentMode)}
         >
           <option value="none">
-            {backend === "openrouter"
+            {isCloud
               ? "None - use the model's own timestamps"
               : "None - native Whisper timestamps"}
           </option>
@@ -236,7 +262,9 @@ export function OptionsBar({
             </>
           )}
           {alignmentMode === "none" &&
-            (backend === "openrouter"
+            (backend === "groq"
+              ? "Groq's Whisper returns word-level timestamps, which are used directly."
+              : backend === "openrouter"
               ? localSupported
                 ? "Models without their own word timestamps produce no subtitles unless Cloud or Local WhisperX alignment is selected."
                 : "Models without their own word timestamps produce no subtitles unless Cloud alignment is selected."
@@ -343,7 +371,9 @@ export function OptionsBar({
               override broader ones.
               {backend === "openrouter"
                 ? " OpenRouter models that support keyword biasing receive the merged terms; others transcribe without them."
-                : ""}
+                : backend === "groq"
+                  ? " Groq's Whisper receives the first terms as its prompt (about 600 characters)."
+                  : ""}
             </p>
           </>
         )}
