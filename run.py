@@ -32,6 +32,8 @@ FRONTEND = ROOT / "frontend"
 BACKEND = ROOT / "backend"
 
 MIN_PYTHON = (3, 11)
+# On macOS mlx-whisper pulls in torch, which only ships wheels for these versions.
+VENV_PYTHONS = ((3, 12), (3, 11))
 
 
 def say(message: str) -> None:
@@ -84,14 +86,81 @@ def ensure_python_version() -> None:
     say(f"Using Python {sys.version.split()[0]} ({sys.executable})")
 
 
+def python_version(python: str | Path) -> tuple[int, int] | None:
+    try:
+        probe = subprocess.run(
+            [str(python), "-c", "import sys; print(*sys.version_info[:2])"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if probe.returncode != 0:
+        return None
+    major, minor = probe.stdout.split()
+    return int(major), int(minor)
+
+
+def venv_version_ok(version: tuple[int, int] | None) -> bool:
+    if version is None:
+        return False
+    if sys.platform == "darwin":
+        return version in VENV_PYTHONS
+    return version >= MIN_PYTHON
+
+
+def uv_python(uv: str, version: str) -> str | None:
+    found = subprocess.run(
+        [uv, "python", "find", version], capture_output=True, text=True, check=False
+    )
+    if found.returncode == 0 and found.stdout.strip():
+        return found.stdout.strip()
+    return None
+
+
+def find_venv_base_python() -> str:
+    """Return an interpreter suitable for the venv, installing one with uv if needed."""
+    if venv_version_ok(sys.version_info[:2]):
+        return sys.executable
+    supported = [f"{major}.{minor}" for major, minor in VENV_PYTHONS]
+    for version in supported:
+        candidate = shutil.which(f"python{version}")
+        if candidate and venv_version_ok(python_version(candidate)):
+            return candidate
+    uv = shutil.which("uv")
+    if uv:
+        for version in supported:
+            found = uv_python(uv, version)
+            if found:
+                return found
+        say(f"Installing Python {supported[0]} with uv")
+        subprocess.run([uv, "python", "install", supported[0]], check=False)
+        found = uv_python(uv, supported[0])
+        if found:
+            return found
+    fail(
+        f"Python {' or '.join(supported)} is required for the backend "
+        f"(this is {sys.version.split()[0]}). Install one with "
+        f"'uv python install {supported[0]}' or 'brew install python@{supported[0]}'."
+    )
+    raise AssertionError("unreachable")
+
+
 def ensure_venv() -> Path:
     python = venv_python()
     if python.exists():
-        say(f"Virtual environment found at {VENV}")
-        return python
-    say(f"Creating virtual environment in {VENV}")
+        version = python_version(python)
+        if venv_version_ok(version):
+            say(f"Virtual environment found at {VENV}")
+            return python
+        found = "unknown" if version is None else f"{version[0]}.{version[1]}"
+        say(f"Recreating {VENV}: it uses Python {found}, which the backend does not support")
+        shutil.rmtree(VENV)
+    base = find_venv_base_python()
+    say(f"Creating virtual environment in {VENV} with {base}")
     try:
-        subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
+        subprocess.run([base, "-m", "venv", str(VENV)], check=True)
     except (OSError, subprocess.CalledProcessError) as exc:
         fail(
             f"Could not create the virtual environment ({exc}). "
