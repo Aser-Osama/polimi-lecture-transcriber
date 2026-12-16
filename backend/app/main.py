@@ -35,6 +35,17 @@ from app.queue.manager import JobManager
 from app.services.settings_store import SettingsStore
 from app.version import APP_NAME, APP_VERSION
 
+
+class FrontendFiles(StaticFiles):
+    """The built UI. Pages are revalidated on every load so a rebuilt frontend
+    shows up immediately; hashed files under assets/ stay cacheable."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if not path.startswith("assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
 log = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -124,7 +135,7 @@ def create_app() -> FastAPI:
 
     dist_dir = PROJECT_ROOT / "frontend" / "dist"
     if (dist_dir / "index.html").is_file():
-        app.mount("/", StaticFiles(directory=dist_dir, html=True), name="frontend")
+        app.mount("/", FrontendFiles(directory=dist_dir, html=True), name="frontend")
     else:
 
         @app.get("/")
